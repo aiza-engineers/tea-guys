@@ -16,10 +16,22 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
-  "name": "Tea Guys Counter",
-  "short_name": "Counter",
+  "name": "Tea Guys",
+  "short_name": "Tea Guys",
   "start_url": "./#counter",
   "id": "./#counter"
 }
