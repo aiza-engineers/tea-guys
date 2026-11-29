@@ -1,0 +1,163 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------
+    // EDIT THIS EMAIL: the owner's account (the one you created under
+    // Firebase > Authentication > Users). Then press Publish.
+    // Salesmen are NOT listed here: the owner adds them inside the app
+    // (Staff tab) and they are checked through the "staff" collection.
+    // ---------------------------------------------------------------
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email in ['owner@example.com'];
+    }
+    function staffPath() {
+      return /databases/$(database)/documents/staff/$(request.auth.uid);
+    }
+    function isSalesman() {
+      return request.auth != null
+        && exists(staffPath())
+        && get(staffPath()).data.active == true;
+    }
+    function isStaff() { return isOwner() || isSalesman(); }
+
+    // A customer may only create a well-formed new order.
+    function validNewOrder() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['code', 'type', 'table', 'customerName', 'note',
+                               'items', 'total', 'status', 'createdAt', 'updatedAt'])
+        && d.status == 'new'
+        && d.type in ['dinein', 'takeaway']
+        && d.code is string && d.code.size() >= 2 && d.code.size() <= 6
+        && d.table is string && d.table.size() <= 20
+        && d.customerName is string && d.customerName.size() <= 40
+        && d.note is string && d.note.size() <= 200
+        && d.items is list && d.items.size() >= 1 && d.items.size() <= 40
+        && d.total is number && d.total > 0 && d.total <= 200000
+        && d.createdAt == request.time
+        && d.updatedAt == request.time;
+    }
+
+    // An order typed in at the counter by staff: it is always counted for the
+    // person who signed in.
+    function validStaffOrder() {
+      let d = request.resource.data;
+      return isStaff()
+        && d.items is list && d.items.size() >= 1 && d.items.size() <= 40
+        && d.total is number && d.total > 0 && d.total <= 200000
+        && d.get('soldBy', request.auth.uid) == request.auth.uid;
+    }
+
+    // A salesman may move an open order along, and may take it on as his own
+    // sale, but cannot touch finished orders or anyone else's name.
+    function validSalesmanUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return isSalesman()
+        && resource.data.status in ['new', 'preparing', 'ready']
+        && changed.hasOnly(['status', 'updatedAt', 'soldBy', 'soldByName'])
+        && request.resource.data.status in ['new', 'preparing', 'ready', 'done', 'cancelled']
+        && (!changed.hasAny(['soldBy']) || request.resource.data.soldBy == request.auth.uid);
+    }
+
+    // Lets the app find out whether the signed-in person is the owner.
+    match /admin/{docId} {
+      allow read: if isOwner();
+    }
+
+    // Salesman accounts: only the owner manages them; each person can read his own.
+    match /staff/{uid} {
+      allow get: if isOwner() || (request.auth != null && request.auth.uid == uid);
+      allow list: if isOwner();
+      allow create, update: if isOwner();
+      allow delete: if false;
+    }
+
+    // Menu: everyone reads. Owner edits (names, prices, photos). Staff may only
+    // switch an item between available / sold out.
+    match /menu/{itemId} {
+      allow read: if true;
+      allow create, delete: if isOwner();
+      allow update: if isOwner()
+        || (isStaff()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['available']));
+    }
+
+    // Deals / offers with a picture: everybody can see them, only the owner changes them.
+    match /deals/{dealId} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // Attendance: one record per salesman per day (document id = uid_YYYY-MM-DD).
+    // A salesman can create his own record at check-in and set the check-out time once.
+    // The app only allows this inside the cafe radius (the phone's GPS); the rules also
+    // require the reported distance to be within the radius the owner saved in settings.
+    // The owner reads everything and can delete a wrong record.
+    function cafeRadius() {
+      return get(/databases/$(database)/documents/settings/cafe).data.geo.radius;
+    }
+    match /attendance/{recId} {
+      allow get: if isOwner() || (isSalesman() && recId.matches(request.auth.uid + '_.*'));
+      allow list: if isOwner();
+      allow create: if isSalesman()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'day', 'inAt', 'outAt', 'inLat', 'inLng', 'inDist', 'inAcc'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.day is string && request.resource.data.day.size() == 10
+        && recId == request.auth.uid + '_' + request.resource.data.day
+        && request.resource.data.inAt == request.time
+        && request.resource.data.outAt == null
+        && request.resource.data.inDist is number
+        && request.resource.data.inDist <= cafeRadius();
+      allow update: if isSalesman()
+        && resource.data.uid == request.auth.uid
+        && resource.data.outAt == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['outAt', 'outLat', 'outLng', 'outDist', 'outAcc'])
+        && request.resource.data.outAt == request.time
+        && request.resource.data.outDist is number
+        && request.resource.data.outDist <= cafeRadius();
+      allow delete: if isOwner();
+    }
+
+    // Leave requests: a salesman files his own (always "pending") and may withdraw a
+    // pending one. Only the owner approves (paid / unpaid) or rejects.
+    match /leaves/{leaveId} {
+      allow get, list: if isOwner() || (isSalesman() && resource.data.uid == request.auth.uid);
+      allow create: if isSalesman()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'from', 'to', 'days', 'reason', 'status', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.from is string && request.resource.data.to is string
+        && request.resource.data.days is number && request.resource.data.days >= 1 && request.resource.data.days <= 60
+        && request.resource.data.reason is string && request.resource.data.reason.size() <= 200;
+      allow update: if isOwner();
+      allow delete: if isOwner() || (isSalesman() && resource.data.uid == request.auth.uid && resource.data.status == 'pending');
+    }
+
+    // Salary slips: adjustments (bonus, advance) and the locked "paid" copy. Only the
+    // owner writes. A salesman can read his own (document id = uid_YYYY-MM).
+    match /payroll/{payId} {
+      allow get: if isOwner() || (isSalesman() && payId.matches(request.auth.uid + '_.*'));
+      allow list: if isOwner();
+      allow write: if isOwner();
+    }
+
+    // Cafe name, number of tables, "accepting orders" switch.
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // Orders: a customer can place an order and watch their own order
+    // (the order id is a long random string). Staff list orders and move them
+    // along. Only the owner can undo, restore or delete.
+    match /orders/{orderId} {
+      allow get: if true;
+      allow list: if isStaff();
+      allow create: if validNewOrder() || validStaffOrder();
+      allow update: if isOwner() || validSalesmanUpdate();
+      allow delete: if isOwner();
+    }
+  }
+}
