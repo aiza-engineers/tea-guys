@@ -8,12 +8,12 @@
 ------------------------------------------------------------------- */
 window.CAFE_CONFIG = {
   firebase: {
-    apiKey: "PASTE_API_KEY",
-    authDomain: "PASTE_PROJECT_ID.firebaseapp.com",
-    projectId: "PASTE_PROJECT_ID",
-    storageBucket: "PASTE_PROJECT_ID.appspot.com",
-    messagingSenderId: "PASTE_SENDER_ID",
-    appId: "PASTE_APP_ID"
+    apiKey: "AIzaSyCeaVbeFeRGNXnwCN73ujN-qm1TCh_oRz4",
+    authDomain: "tea-guys.firebaseapp.com",
+    projectId: "tea-guys",
+    storageBucket: "tea-guys.firebasestorage.app",
+    messagingSenderId: "227622838964",
+    appId: "1:227622838964:web:68f48dbad1bf01346eade1"
   },
 
   // Used until the owner saves real values in Counter > Settings
